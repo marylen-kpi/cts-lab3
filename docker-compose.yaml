@@ -1,0 +1,172 @@
+x-replica-common: &replica-common
+  build: .
+  command: ["uvicorn", "--factory", "app.replica:create_replica_app", "--host", "0.0.0.0", "--port", "8001"]
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"]
+    interval: 3s
+    timeout: 2s
+    retries: 10
+  restart: unless-stopped
+
+services:
+  coordinator:
+    build: .
+    container_name: kv3-coordinator
+    ports:
+      - "8000:8000"
+    environment:
+      SHARDING_MODE: ${SHARDING_MODE:-consistent}
+      VIRTUAL_NODES: ${VIRTUAL_NODES:-150}
+      QUORUM_N: ${QUORUM_N:-3}
+      QUORUM_W: ${QUORUM_W:-2}
+      QUORUM_R: ${QUORUM_R:-2}
+      HEALTH_CHECK_INTERVAL_SECONDS: "3.0"
+      COORDINATOR_DB_PATH: /data/coordinator.db
+      APP_VERSION: ${APP_VERSION:-3.0.0}
+      GIT_SHA: ${GIT_SHA:-local}
+    volumes:
+      - coord_data:/data
+    command: ["uvicorn", "--factory", "app.coordinator:create_coordinator_app", "--host", "0.0.0.0", "--port", "8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+    restart: unless-stopped
+
+  shard-1-r1:
+    <<: *replica-common
+    container_name: kv3-shard-1-r1
+    ports:
+      - "8011:8001"
+    environment:
+      SHARD_ID: shard-1
+      REPLICA_ID: shard-1-r1
+      REPLICA_ROLE: leader
+      COORDINATOR_URL: http://coordinator:8000
+      REPLICA_ADVERTISE_URL: http://shard-1-r1:8001
+      REPLICA_DB_PATH: /data/replica.db
+      WAL_PATH: /data/wal.jsonl
+      QUORUM_W: ${QUORUM_W:-2}
+      APP_VERSION: ${APP_VERSION:-3.0.0}
+      GIT_SHA: ${GIT_SHA:-local}
+    volumes:
+      - s1_r1_data:/data
+    depends_on:
+      coordinator:
+        condition: service_healthy
+
+  shard-1-r2:
+    <<: *replica-common
+    container_name: kv3-shard-1-r2
+    ports:
+      - "8012:8001"
+    environment:
+      SHARD_ID: shard-1
+      REPLICA_ID: shard-1-r2
+      REPLICA_ROLE: follower
+      COORDINATOR_URL: http://coordinator:8000
+      REPLICA_ADVERTISE_URL: http://shard-1-r2:8001
+      LEADER_URL: http://shard-1-r1:8001
+      REPLICA_DB_PATH: /data/replica.db
+      APP_VERSION: ${APP_VERSION:-3.0.0}
+      GIT_SHA: ${GIT_SHA:-local}
+    volumes:
+      - s1_r2_data:/data
+    depends_on:
+      shard-1-r1:
+        condition: service_healthy
+
+  shard-1-r3:
+    <<: *replica-common
+    container_name: kv3-shard-1-r3
+    ports:
+      - "8013:8001"
+    environment:
+      SHARD_ID: shard-1
+      REPLICA_ID: shard-1-r3
+      REPLICA_ROLE: follower
+      COORDINATOR_URL: http://coordinator:8000
+      REPLICA_ADVERTISE_URL: http://shard-1-r3:8001
+      LEADER_URL: http://shard-1-r1:8001
+      REPLICA_DB_PATH: /data/replica.db
+      APP_VERSION: ${APP_VERSION:-3.0.0}
+      GIT_SHA: ${GIT_SHA:-local}
+    volumes:
+      - s1_r3_data:/data
+    depends_on:
+      shard-1-r1:
+        condition: service_healthy
+
+  shard-2-r1:
+    <<: *replica-common
+    container_name: kv3-shard-2-r1
+    ports:
+      - "8021:8001"
+    environment:
+      SHARD_ID: shard-2
+      REPLICA_ID: shard-2-r1
+      REPLICA_ROLE: leader
+      COORDINATOR_URL: http://coordinator:8000
+      REPLICA_ADVERTISE_URL: http://shard-2-r1:8001
+      REPLICA_DB_PATH: /data/replica.db
+      WAL_PATH: /data/wal.jsonl
+      QUORUM_W: ${QUORUM_W:-2}
+      APP_VERSION: ${APP_VERSION:-3.0.0}
+      GIT_SHA: ${GIT_SHA:-local}
+    volumes:
+      - s2_r1_data:/data
+    depends_on:
+      coordinator:
+        condition: service_healthy
+
+  shard-2-r2:
+    <<: *replica-common
+    container_name: kv3-shard-2-r2
+    ports:
+      - "8022:8001"
+    environment:
+      SHARD_ID: shard-2
+      REPLICA_ID: shard-2-r2
+      REPLICA_ROLE: follower
+      COORDINATOR_URL: http://coordinator:8000
+      REPLICA_ADVERTISE_URL: http://shard-2-r2:8001
+      LEADER_URL: http://shard-2-r1:8001
+      REPLICA_DB_PATH: /data/replica.db
+      APP_VERSION: ${APP_VERSION:-3.0.0}
+      GIT_SHA: ${GIT_SHA:-local}
+    volumes:
+      - s2_r2_data:/data
+    depends_on:
+      shard-2-r1:
+        condition: service_healthy
+
+  shard-2-r3:
+    <<: *replica-common
+    container_name: kv3-shard-2-r3
+    ports:
+      - "8023:8001"
+    environment:
+      SHARD_ID: shard-2
+      REPLICA_ID: shard-2-r3
+      REPLICA_ROLE: follower
+      COORDINATOR_URL: http://coordinator:8000
+      REPLICA_ADVERTISE_URL: http://shard-2-r3:8001
+      LEADER_URL: http://shard-2-r1:8001
+      REPLICA_DB_PATH: /data/replica.db
+      APP_VERSION: ${APP_VERSION:-3.0.0}
+      GIT_SHA: ${GIT_SHA:-local}
+    volumes:
+      - s2_r3_data:/data
+    depends_on:
+      shard-2-r1:
+        condition: service_healthy
+
+volumes:
+  coord_data:
+  s1_r1_data:
+  s1_r2_data:
+  s1_r3_data:
+  s2_r1_data:
+  s2_r2_data:
+  s2_r3_data:
